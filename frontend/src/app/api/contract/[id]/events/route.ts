@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getContractEventsPage } from "@/lib/soroban";
 import { parsePageRequest } from "@/lib/history-cursor";
 import { EVENT_PAGE_SIZE } from "@/lib/contract-lists";
+import { INDEXER_UNAVAILABLE, isIndexerConfigured } from "@/lib/indexed-db";
 import { rateLimitRequest } from "@/lib/rate-limit";
 import { isContractId } from "@/lib/strkey-validation";
 
@@ -21,10 +22,19 @@ export async function GET(req: Request, { params }: Params) {
   if (!request)
     return NextResponse.json({ error: "Invalid cursor" }, { status: 400 });
 
-  const { items, nextCursor, error } = await getContractEventsPage(
-    params.id,
-    request
-  );
+  let page;
+  try {
+    page = await getContractEventsPage(params.id, request);
+  } catch (err) {
+    // With an indexer configured, a throw here is the database being down.
+    if (!isIndexerConfigured()) throw err;
+    console.error("Indexer database unavailable:", err);
+    return NextResponse.json(
+      { events: [], nextCursor: null, error: INDEXER_UNAVAILABLE },
+      { status: 503 }
+    );
+  }
+  const { items, nextCursor, error } = page;
   if (error) {
     return NextResponse.json(
       { events: [], nextCursor: null, error },

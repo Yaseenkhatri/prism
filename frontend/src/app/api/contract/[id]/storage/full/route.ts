@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getFullStorageEntries } from "@/lib/soroban";
-import { isIndexerConfigured } from "@/lib/indexed-db";
+import { INDEXER_UNAVAILABLE, isIndexerConfigured } from "@/lib/indexed-db";
 import { rateLimitRequest } from "@/lib/rate-limit";
 import { isContractId } from "@/lib/strkey-validation";
 
@@ -26,6 +26,11 @@ export async function GET(req: Request, { params }: Params) {
     );
   }
 
-  const entries = await getFullStorageEntries(params.id);
-  return NextResponse.json({ entries });
+  try {
+    const entries = await getFullStorageEntries(params.id);
+    return NextResponse.json({ entries });
+  } catch (err) {
+    console.error("Indexer database unavailable:", err);
+    return NextResponse.json({ error: INDEXER_UNAVAILABLE }, { status: 503 });
+  }
 }

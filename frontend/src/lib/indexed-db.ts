@@ -58,6 +58,9 @@ export function poolConfigFromEnv(env: EnvLike): PoolConfig {
   };
 }
 
+/** Body of the 503 the history routes send when the indexer database is down. */
+export const INDEXER_UNAVAILABLE = "Indexer database unavailable";
+
 /** Whether a Postgres-backed indexer is configured for this deployment (see indexer/). */
 export function isIndexerConfigured(): boolean {
   return Boolean(process.env.DATABASE_URL);
