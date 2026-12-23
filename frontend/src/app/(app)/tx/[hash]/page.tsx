@@ -114,7 +114,6 @@ export default async function TxPage({ params }: Props) {
   const failureUndecodable = outcome?.status === "undecodable";
 
   const invocations = envelope ? decodeInvocations(envelope) : [];
-  const deployments = envelope ? await decodeDeployments(envelope) : [];
   const authorizations = envelope ? decodeAuthorizations(envelope) : [];
   const authorizationsFor = (operationIndex: number) =>
     authorizations.find((a) => a.operationIndex === operationIndex)?.entries ??
@@ -122,22 +121,35 @@ export default async function TxPage({ params }: Props) {
   const resources = envelope ? getResourceUsage(envelope, tx.fee) : null;
   const preconditions = envelope ? decodePreconditions(envelope) : null;
   const signatures = envelope ? decodeSignatures(envelope) : null;
-  // A Soroban transaction has one operation, so its return value belongs to
-  // the invocation or the contract it creates.
-  const returnValue =
-    invocations.length > 0 || deployments.length > 0
-      ? await getInvocationReturnValue(tx.hash)
-      : null;
-
-  // RPC's diagnostic events name the host error that trapped a failed Soroban
-  // call, and its events are the ones the transaction emitted. Naming a
-  // contract error and labelling event fields both need that contract's spec.
-  const hostError =
+  // These lookups don't depend on each other, so they run together rather
+  // than adding a round trip apiece to the page's load time.
+  //
+  // The return value belongs to the invocation or the contract it creates: a
+  // Soroban transaction has one operation. RPC's diagnostic events name the
+  // host error that trapped a failed call, and its events are the ones the
+  // transaction emitted. Naming a contract error and labelling event fields
+  // both need that contract's spec, fetched below once the events are in.
+  //
+  // Non-Soroban transactions have no invocation panel, so their operations
+  // would otherwise be visible only as a count. The operations resource is
+  // independent of the envelope; a failure there shouldn't hide the rest.
+  const returnValueLookup = (): Promise<string | null> => {
+    if (invocations.length > 0) return getInvocationReturnValue(tx.hash);
+    if (!envelope) return Promise.resolve(null);
+    return decodeDeployments(envelope).then((deployments) =>
+      deployments.length > 0 ? getInvocationReturnValue(tx.hash) : null
+    );
+  };
+  const [returnValue, hostError, events, operations] = await Promise.all([
+    returnValueLookup(),
     !tx.successful && invocations.length > 0
-      ? await getTransactionHostError(tx.hash)
-      : null;
-  const events =
-    invocations.length > 0 ? await getTransactionEvents(tx.hash) : [];
+      ? getTransactionHostError(tx.hash)
+      : null,
+    invocations.length > 0 ? getTransactionEvents(tx.hash) : [],
+    tx.operationCount > 0
+      ? getTransactionOperations(hash).catch(() => [])
+      : [],
+  ]);
   // Only fetch specs when something needs them: fetching WASM is not free.
   const specContractIds = [
     ...new Set([
@@ -163,13 +175,6 @@ export default async function TxPage({ params }: Props) {
     (id) => specs.get(id)?.events ?? []
   );
 
-  // Non-Soroban transactions have no invocation panel, so their operations
-  // would otherwise be visible only as a count. The operations resource is
-  // independent of the envelope; a failure there shouldn't hide the rest.
-  const operations =
-    tx.operationCount > 0
-      ? await getTransactionOperations(hash).catch(() => [])
-      : [];
   const memo = tx.memo ? formatMemoDetail(tx.memo, tx.memoType) : null;
   const envelopeLink = xdrLink(tx.envelopeXdr);
   const resultLink = xdrLink(tx.resultXdr);
